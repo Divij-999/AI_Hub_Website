@@ -55,6 +55,31 @@ const App = () => {
     checkSystemHealth();
   }, []);
 
+  // Add this to your App component useEffect
+  // useEffect(() => {
+  //   const warmUpModels = async () => {
+  //     if (systemHealth?.status === 'healthy') {
+  //       console.log('🔥 Auto-warming models...');
+  //       try {
+  //         const response = await fetch('/api/warm');
+  //         const data = await response.json();
+  //         if (data.status === 'success') {
+  //           toast({
+  //             title: "🚀 Models Ready!",
+  //             description: "AI models warmed up - responses will be fast now"
+  //           });
+  //         }
+  //       } catch (error) {
+  //         console.log('Auto-warming failed:', error);
+  //       }
+  //     }
+  //   };
+
+  //   // Auto-warm after 2 seconds
+  //   const timer = setTimeout(warmUpModels, 2000);
+  //   return () => clearTimeout(timer);
+  // }, [systemHealth]);
+
   const checkSystemHealth = async () => {
     try {
       const response = await fetch('/api/health');

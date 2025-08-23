@@ -1,11 +1,25 @@
 import { NextResponse } from 'next/server';
 import { Ollama } from 'ollama';
 import { MongoClient } from 'mongodb';
+import { warmUpModels } from '../../scripts/warm-models';
 
 // Initialize Ollama client
 const ollama = new Ollama({ 
   host: 'http://localhost:11434',
 });
+
+// const response = await ollama.chat({
+//   model: 'tinyllama',
+//   messages: [{ role: 'user', content: prompt }],
+//   keep_alive: '120m',  // Add this line
+//   options: {
+//     temperature: 0.7,
+//     num_predict: 500,
+//     num_ctx: 2048,
+//   }
+// });
+
+
 
 // MongoDB connection
 let client;
@@ -77,6 +91,7 @@ export async function GET(request, { params }) {
             image_caption: '/api/image/caption',
             stories: '/api/stories',
             captions: '/api/captions'
+            // warm : '/api/warm'
           }
         });
 
@@ -114,6 +129,16 @@ export async function GET(request, { params }) {
         const captions = await getFromDatabase('captions');
         return NextResponse.json({ captions });
 
+      case 'warm' : 
+        try {
+          await warmUpModels();
+          return NextResponse.json({ status: 'success', message: 'Models warmed up!' });
+        } catch (error) {
+          return NextResponse.json(
+            { status: 'failed', error: error.message },
+            { status: 500 }
+          );
+        }
       default:
         return NextResponse.json({ error: 'Endpoint not found' }, { status: 404 });
     }
@@ -181,12 +206,15 @@ Analysis:`;
         const startTime = Date.now();
         
         const response = await ollama.chat({
-          model: 'phi3:mini',
+          model: 'tinyllama',
           messages: [{ role: 'user', content: prompt }],
           options: {
             temperature: 0.7,
             num_predict: 1000,
-          }
+            top_k: 20,
+            top_p: 0.9
+          },
+          stream: false,
         });
 
         const processingTime = (Date.now() - startTime) / 1000;
@@ -197,7 +225,7 @@ Analysis:`;
           improved: response.message.content,
           action,
           processing_time: processingTime,
-          model: 'phi3:mini'
+          model: 'tinyllama'
         };
 
         // Save to database
@@ -234,7 +262,10 @@ Analysis:`;
             options: {
               temperature: 0.8,
               num_predict: 200,
-            }
+              top_k: 20,
+              top_p: 0.9
+          },
+          stream: false,
           });
 
           const processingTime = (Date.now() - startTime) / 1000;
