@@ -35,4 +35,4 @@ async function warmUpModels() {
 // Run warming
 // warmUpModels();
 
-module.exports = { warmUpModels };
+module.exports = { warmUpModels }; 
