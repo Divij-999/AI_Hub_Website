@@ -16,7 +16,10 @@ import {
   Sparkles,
   Edit3,
   Camera,
-  Activity
+  Activity,
+  Users,
+  MessageSquare,
+  Brain
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -49,6 +52,21 @@ const App = () => {
     totalStories: 0,
     totalCaptions: 0
   });
+
+  // AI Interview State
+  const [interviewState, setInterviewState] = useState('setup'); // setup, skills, interview, complete
+  const [resumeFile, setResumeFile] = useState(null);
+  const [extractedSkills, setExtractedSkills] = useState(null);
+  const [manualSkills, setManualSkills] = useState('');
+  const [selectedSkills, setSelectedSkills] = useState([]);
+  const [interviewType, setInterviewType] = useState('technical');
+  const [questionCount, setQuestionCount] = useState(10);
+  const [currentInterview, setCurrentInterview] = useState(null);
+  const [currentQuestion, setCurrentQuestion] = useState(null);
+  const [currentAnswer, setCurrentAnswer] = useState('');
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [evaluationResult, setEvaluationResult] = useState(null);
+  const [interviewReport, setInterviewReport] = useState(null);
 
   // Check system health
   useEffect(() => {
@@ -209,6 +227,276 @@ const App = () => {
     disabled: loading
   });
 
+  // Interview Functions
+  const handleResumeUpload = async (acceptedFiles) => {
+    const file = acceptedFiles[0];
+    if (!file) return;
+
+    setResumeFile(file);
+    setLoading(true);
+    
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const response = await fetch('/api/interview/upload', {
+        method: 'POST',
+        body: formData
+      });
+
+      const data = await response.json();
+      
+      if (response.ok) {
+        setExtractedSkills(data.skills);
+        setInterviewState('skills');
+        toast({
+          title: "Resume Processed!",
+          description: "Skills extracted successfully from your resume",
+        });
+      } else {
+        throw new Error(data.error || 'Failed to process resume');
+      }
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleManualSkills = async () => {
+    if (!manualSkills.trim()) {
+      toast({
+        title: "Error",
+        description: "Please enter your skills",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setLoading(true);
+    
+    try {
+      const skillsArray = manualSkills.split(',').map(s => s.trim()).filter(s => s);
+      
+      const response = await fetch('/api/interview/skills', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ skills: skillsArray })
+      });
+
+      const data = await response.json();
+      
+      if (response.ok) {
+        setExtractedSkills({
+          technical_skills: skillsArray,
+          programming_languages: [],
+          frameworks_libraries: [],
+          databases: [],
+          tools_platforms: [],
+          soft_skills: [],
+          experience_areas: []
+        });
+        setInterviewState('skills');
+        toast({
+          title: "Skills Added!",
+          description: "Your skills have been saved",
+        });
+      } else {
+        throw new Error(data.error || 'Failed to save skills');
+      }
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const startInterview = async () => {
+    if (selectedSkills.length === 0) {
+      toast({
+        title: "Error",
+        description: "Please select at least one skill",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setLoading(true);
+    
+    try {
+      const response = await fetch('/api/interview/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          selectedSkills,
+          interviewType,
+          questionCount
+        })
+      });
+
+      const data = await response.json();
+      
+      if (response.ok) {
+        setCurrentInterview(data.interviewId);
+        setCurrentQuestion(data.questions[0]);
+        setQuestionIndex(0);
+        setInterviewState('interview');
+        toast({
+          title: "Interview Started!",
+          description: "Your AI interview has begun",
+        });
+      } else {
+        throw new Error(data.error || 'Failed to start interview');
+      }
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const submitAnswer = async () => {
+    if (!currentAnswer.trim()) {
+      toast({
+        title: "Error",
+        description: "Please provide an answer",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setLoading(true);
+    
+    try {
+      const response = await fetch('/api/interview/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          interviewId: currentInterview,
+          questionIndex,
+          answer: currentAnswer
+        })
+      });
+
+      const data = await response.json();
+      
+      if (response.ok) {
+        setEvaluationResult(data.evaluation);
+        
+        // Get next question or complete interview
+        setTimeout(async () => {
+          if (data.nextQuestionIndex < questionCount) {
+            const nextResponse = await fetch('/api/interview/question', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                interviewId: currentInterview,
+                questionIndex: data.nextQuestionIndex
+              })
+            });
+
+            const nextData = await nextResponse.json();
+            
+            if (nextResponse.ok && !nextData.completed) {
+              setCurrentQuestion(nextData.question);
+              setQuestionIndex(data.nextQuestionIndex);
+              setCurrentAnswer('');
+              setEvaluationResult(null);
+            } else {
+              completeInterview();
+            }
+          } else {
+            completeInterview();
+          }
+        }, 3000);
+        
+      } else {
+        throw new Error(data.error || 'Failed to evaluate answer');
+      }
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const completeInterview = async () => {
+    setLoading(true);
+    
+    try {
+      const response = await fetch('/api/interview/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          interviewId: currentInterview
+        })
+      });
+
+      const data = await response.json();
+      
+      if (response.ok) {
+        setInterviewReport(data.report);
+        setInterviewState('complete');
+        toast({
+          title: "Interview Complete!",
+          description: "Your performance report is ready",
+        });
+      } else {
+        throw new Error(data.error || 'Failed to generate report');
+      }
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetInterview = () => {
+    setInterviewState('setup');
+    setResumeFile(null);
+    setExtractedSkills(null);
+    setManualSkills('');
+    setSelectedSkills([]);
+    setInterviewType('technical');
+    setQuestionCount(10);
+    setCurrentInterview(null);
+    setCurrentQuestion(null);
+    setCurrentAnswer('');
+    setQuestionIndex(0);
+    setEvaluationResult(null);
+    setInterviewReport(null);
+  };
+
+  const { getRootProps: getResumeRootProps, getInputProps: getResumeInputProps, isDragActive: isResumeDragActive } = useDropzone({
+    onDrop: handleResumeUpload,
+    accept: {
+      'application/pdf': ['.pdf'],
+      'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp']
+    },
+    maxFiles: 1,
+    disabled: loading
+  });
+
   // System Health Component
   const SystemHealthBadge = () => {
     if (!systemHealth) {
@@ -263,7 +551,7 @@ const App = () => {
         {/* Main Content */}
         <div className="max-w-6xl mx-auto">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="grid w-full grid-cols-3 mb-8">
+            <TabsList className="grid w-full grid-cols-4 mb-8">
               <TabsTrigger value="story" className="flex items-center gap-2">
                 <Edit3 className="w-4 h-4" />
                 Story Improver
@@ -271,6 +559,10 @@ const App = () => {
               <TabsTrigger value="caption" className="flex items-center gap-2">
                 <Camera className="w-4 h-4" />
                 Image Caption
+              </TabsTrigger>
+              <TabsTrigger value="interview" className="flex items-center gap-2">
+                <Users className="w-4 h-4" />
+                AI Interview
               </TabsTrigger>
               <TabsTrigger value="dashboard" className="flex items-center gap-2">
                 <Activity className="w-4 h-4" />
@@ -451,6 +743,428 @@ const App = () => {
                   )}
                 </CardContent>
               </Card>
+            </TabsContent>
+
+            {/* AI Interview Tab */}
+            <TabsContent value="interview" className="space-y-6">
+              {interviewState === 'setup' && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  {/* Resume Upload */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Upload className="w-5 h-5" />
+                        Upload Resume
+                      </CardTitle>
+                      <CardDescription>
+                        Upload your PDF resume or image to extract skills automatically
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                      <div
+                        {...getResumeRootProps()}
+                        className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-all ${
+                          isResumeDragActive
+                            ? 'border-blue-500 bg-blue-50'
+                            : 'border-gray-300 hover:border-gray-400'
+                        } ${loading ? 'opacity-50 cursor-not-allowed' : ''}`}
+                      >
+                        <input {...getResumeInputProps()} />
+                        
+                        {resumeFile ? (
+                          <div className="space-y-2">
+                            <FileText className="w-12 h-12 mx-auto text-green-500" />
+                            <p className="text-sm text-green-600">
+                              {resumeFile.name}
+                            </p>
+                            <p className="text-xs text-gray-400">
+                              Processing...
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            <Upload className="w-12 h-12 mx-auto text-gray-400 mb-4" />
+                            {isResumeDragActive ? (
+                              <p className="text-blue-600">Drop your resume here...</p>
+                            ) : (
+                              <div>
+                                <p className="text-gray-600 mb-2">
+                                  Drag & drop your resume here, or click to select
+                                </p>
+                                <p className="text-sm text-gray-400">
+                                  Supports PDF and image files
+                                </p>
+                              </div>
+                            )}
+                          </>
+                        )}
+                        
+                        {loading && (
+                          <div className="mt-4">
+                            <Loader2 className="w-6 h-6 mx-auto animate-spin text-blue-500" />
+                            <p className="text-sm text-blue-600 mt-2">
+                              Extracting skills from resume...
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </CardContent>
+                  </Card>
+
+                  {/* Manual Skills Entry */}
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="flex items-center gap-2">
+                        <Brain className="w-5 h-5" />
+                        Manual Skills Entry
+                      </CardTitle>
+                      <CardDescription>
+                        Or enter your skills manually (comma-separated)
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                      <Textarea
+                        placeholder="Enter your skills separated by commas. e.g., JavaScript, React, Node.js, Python, MongoDB..."
+                        value={manualSkills}
+                        onChange={(e) => setManualSkills(e.target.value)}
+                        className="min-h-[150px]"
+                        disabled={loading}
+                      />
+
+                      <Button 
+                        onClick={handleManualSkills}
+                        disabled={loading || !manualSkills.trim()}
+                        className="w-full"
+                      >
+                        {loading ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            Processing...
+                          </>
+                        ) : (
+                          <>
+                            <Brain className="w-4 h-4 mr-2" />
+                            Save Skills
+                          </>
+                        )}
+                      </Button>
+                    </CardContent>
+                  </Card>
+                </div>
+              )}
+
+              {interviewState === 'skills' && extractedSkills && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <CheckCircle className="w-5 h-5" />
+                      Select Skills & Setup Interview
+                    </CardTitle>
+                    <CardDescription>
+                      Choose skills to be tested and configure your interview
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-6">
+                    {/* Skills Selection */}
+                    <div className="space-y-4">
+                      <h3 className="text-lg font-semibold">Extracted Skills:</h3>
+                      
+                      {Object.entries(extractedSkills).map(([category, skills]) => (
+                        skills.length > 0 && (
+                          <div key={category} className="space-y-2">
+                            <h4 className="font-medium capitalize text-gray-700">
+                              {category.replace(/_/g, ' ')}:
+                            </h4>
+                            <div className="flex flex-wrap gap-2">
+                              {skills.map((skill, index) => (
+                                <Button
+                                  key={`${category}-${index}`}
+                                  variant={selectedSkills.includes(skill) ? "default" : "outline"}
+                                  size="sm"
+                                  onClick={() => {
+                                    setSelectedSkills(prev => 
+                                      prev.includes(skill) 
+                                        ? prev.filter(s => s !== skill)
+                                        : [...prev, skill]
+                                    );
+                                  }}
+                                >
+                                  {skill}
+                                </Button>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      ))}
+                    </div>
+
+                    {/* Interview Configuration */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-gray-50 rounded-lg">
+                      <div className="space-y-2">
+                        <label className="text-sm font-medium">Interview Type:</label>
+                        <select 
+                          value={interviewType} 
+                          onChange={(e) => setInterviewType(e.target.value)}
+                          className="w-full p-2 border rounded-md"
+                        >
+                          <option value="technical">Technical</option>
+                          <option value="hr">HR & Behavioral</option>
+                          <option value="system_design">System Design</option>
+                          <option value="behavioral">Behavioral</option>
+                          <option value="mixed">Mixed</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="text-sm font-medium">Number of Questions:</label>
+                        <select 
+                          value={questionCount} 
+                          onChange={(e) => setQuestionCount(parseInt(e.target.value))}
+                          className="w-full p-2 border rounded-md"
+                        >
+                          <option value={5}>5 Questions</option>
+                          <option value={10}>10 Questions</option>
+                          <option value={15}>15 Questions</option>
+                          <option value={20}>20 Questions</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex gap-4">
+                      <Button 
+                        onClick={startInterview}
+                        disabled={loading || selectedSkills.length === 0}
+                        className="flex-1"
+                      >
+                        {loading ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            Starting Interview...
+                          </>
+                        ) : (
+                          <>
+                            <Zap className="w-4 h-4 mr-2" />
+                            Start Interview ({selectedSkills.length} skills selected)
+                          </>
+                        )}
+                      </Button>
+                      
+                      <Button variant="outline" onClick={resetInterview}>
+                        Reset
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {interviewState === 'interview' && currentQuestion && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center justify-between">
+                      <span className="flex items-center gap-2">
+                        <MessageSquare className="w-5 h-5" />
+                        Interview in Progress
+                      </span>
+                      <Badge variant="outline">
+                        Question {questionIndex + 1} of {questionCount}
+                      </Badge>
+                    </CardTitle>
+                    <CardDescription>
+                      Take your time and provide detailed answers
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-6">
+                    {/* Progress Bar */}
+                    <div className="space-y-2">
+                      <div className="flex justify-between text-sm">
+                        <span>Progress</span>
+                        <span>{Math.round(((questionIndex + 1) / questionCount) * 100)}%</span>
+                      </div>
+                      <div className="w-full bg-gray-200 rounded-full h-2">
+                        <div 
+                          className="bg-blue-500 h-2 rounded-full transition-all"
+                          style={{ width: `${((questionIndex + 1) / questionCount) * 100}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Current Question */}
+                    <div className="space-y-4">
+                      <div className="p-4 bg-blue-50 rounded-lg border-l-4 border-blue-500">
+                        <h3 className="font-semibold text-blue-900 mb-2">
+                          {currentQuestion.type?.toUpperCase()} - {currentQuestion.difficulty?.toUpperCase()}
+                        </h3>
+                        <p className="text-gray-800">{currentQuestion.question}</p>
+                        {currentQuestion.skills_tested && (
+                          <p className="text-sm text-gray-600 mt-2">
+                            Skills tested: {currentQuestion.skills_tested.join(', ')}
+                          </p>
+                        )}
+                      </div>
+
+                      <Textarea
+                        placeholder="Type your answer here..."
+                        value={currentAnswer}
+                        onChange={(e) => setCurrentAnswer(e.target.value)}
+                        className="min-h-[200px]"
+                        disabled={loading}
+                      />
+
+                      {evaluationResult && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 20 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="p-4 bg-green-50 rounded-lg border border-green-200"
+                        >
+                          <div className="flex items-center justify-between mb-3">
+                            <h4 className="font-semibold text-green-900">AI Feedback</h4>
+                            <Badge variant="outline" className="text-green-700">
+                              Score: {evaluationResult.score}/100
+                            </Badge>
+                          </div>
+                          
+                          <div className="space-y-2 text-sm">
+                            <p><strong>Overall:</strong> {evaluationResult.feedback.overall}</p>
+                            
+                            {evaluationResult.feedback.strengths.length > 0 && (
+                              <p><strong>Strengths:</strong> {evaluationResult.feedback.strengths.join(', ')}</p>
+                            )}
+                            
+                            {evaluationResult.feedback.improvements.length > 0 && (
+                              <p><strong>Improvements:</strong> {evaluationResult.feedback.improvements.join(', ')}</p>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+
+                      <Button 
+                        onClick={submitAnswer}
+                        disabled={loading || !currentAnswer.trim() || evaluationResult}
+                        className="w-full"
+                      >
+                        {loading ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            Evaluating Answer...
+                          </>
+                        ) : evaluationResult ? (
+                          <>
+                            <CheckCircle className="w-4 h-4 mr-2" />
+                            Moving to Next Question...
+                          </>
+                        ) : (
+                          <>
+                            <Zap className="w-4 h-4 mr-2" />
+                            Submit Answer
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {interviewState === 'complete' && interviewReport && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <CheckCircle className="w-5 h-5 text-green-500" />
+                      Interview Complete - Performance Report
+                    </CardTitle>
+                    <CardDescription>
+                      Here's your comprehensive interview performance analysis
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-6">
+                    {/* Overall Score */}
+                    <div className="text-center p-6 bg-gradient-to-r from-blue-50 to-green-50 rounded-lg">
+                      <div className="text-4xl font-bold text-blue-600 mb-2">
+                        {Math.round(interviewReport.overall_score)}/100
+                      </div>
+                      <div className="text-2xl font-semibold text-gray-700 mb-2">
+                        Grade: {interviewReport.grade}
+                      </div>
+                      <p className="text-gray-600">{interviewReport.summary}</p>
+                    </div>
+
+                    {/* Skill Breakdown */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                      {Object.entries(interviewReport.skill_breakdown || {}).map(([skill, score]) => (
+                        <div key={skill} className="text-center p-4 border rounded-lg">
+                          <div className="text-2xl font-bold text-blue-600">{score}</div>
+                          <div className="text-sm text-gray-600 capitalize">
+                            {skill.replace(/_/g, ' ')}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Detailed Feedback */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <div className="space-y-3">
+                        <h3 className="text-lg font-semibold text-green-700">Strengths</h3>
+                        <ul className="space-y-1">
+                          {interviewReport.strengths.map((strength, index) => (
+                            <li key={index} className="flex items-start gap-2 text-sm">
+                              <CheckCircle className="w-4 h-4 text-green-500 mt-0.5 flex-shrink-0" />
+                              {strength}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="space-y-3">
+                        <h3 className="text-lg font-semibold text-orange-700">Areas for Improvement</h3>
+                        <ul className="space-y-1">
+                          {interviewReport.weaknesses.map((weakness, index) => (
+                            <li key={index} className="flex items-start gap-2 text-sm">
+                              <AlertCircle className="w-4 h-4 text-orange-500 mt-0.5 flex-shrink-0" />
+                              {weakness}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    {/* Recommendations */}
+                    <div className="space-y-3">
+                      <h3 className="text-lg font-semibold text-blue-700">Recommendations</h3>
+                      <ul className="space-y-2">
+                        {interviewReport.recommendations.map((rec, index) => (
+                          <li key={index} className="flex items-start gap-2 text-sm bg-blue-50 p-2 rounded">
+                            <Sparkles className="w-4 h-4 text-blue-500 mt-0.5 flex-shrink-0" />
+                            {rec}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {/* Next Steps */}
+                    <div className="space-y-3">
+                      <h3 className="text-lg font-semibold text-purple-700">Next Steps</h3>
+                      <ul className="space-y-2">
+                        {interviewReport.next_steps.map((step, index) => (
+                          <li key={index} className="flex items-start gap-2 text-sm bg-purple-50 p-2 rounded">
+                            <Zap className="w-4 h-4 text-purple-500 mt-0.5 flex-shrink-0" />
+                            {step}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="flex gap-4 pt-4">
+                      <Button onClick={resetInterview} className="flex-1">
+                        <Brain className="w-4 h-4 mr-2" />
+                        Take Another Interview
+                      </Button>
+                      <Button variant="outline" onClick={() => window.print()}>
+                        <FileText className="w-4 h-4 mr-2" />
+                        Print Report
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
             </TabsContent>
 
             {/* Dashboard Tab */}
